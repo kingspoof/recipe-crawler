@@ -6,6 +6,7 @@ import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 @dataclass
@@ -31,10 +32,22 @@ class Site:
     follow_pattern: re.Pattern[str] | None = None
     start_urls: list[str] = field(default_factory=list)
     enabled: bool = True
+    # For sites that cover several countries under one domain (cookpad.com/id/..., cookpad.com/vn/...):
+    # URL path prefix -> ISO country. The region then follows from the country (scout.COUNTRY_REGION).
+    country_by_path: dict[str, str] = field(default_factory=dict)
 
     @property
     def base_url(self) -> str:
         return f"https://{self.domain}"
+
+    def location(self, url: str) -> tuple[str, str]:
+        """(country, region) of a recipe URL: country_by_path if a prefix matches, else the site's own."""
+        path = urlsplit(url).path
+        for prefix, country in self.country_by_path.items():
+            if path.startswith(prefix):
+                from .scout import COUNTRY_REGION  # scout imports config, so not at module level
+                return country, COUNTRY_REGION.get(country, self.region)
+        return self.country, self.region
 
 
 @dataclass
@@ -215,6 +228,7 @@ def load_config(path: str | Path = "config.toml", require_contact: bool = True) 
                 follow_pattern=_regex(s.get("follow_pattern")),
                 start_urls=list(s.get("start_urls", [])),
                 enabled=s.get("enabled", True),
+                country_by_path={k: v.upper() for k, v in s.get("country_by_path", {}).items()},
             )
         )
         if sites[-1].follow_links and not sites[-1].url_pattern:

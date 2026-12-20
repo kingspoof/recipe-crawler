@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS recipes (
     domain         TEXT NOT NULL,
     site_country   TEXT,
     site_region    TEXT,
-    language       TEXT,
+    language       TEXT,           -- site's configured language (or the page's own label)
     name           TEXT NOT NULL,
     description    TEXT,
     ingredients    TEXT NOT NULL,  -- JSON list of strings
@@ -216,6 +216,19 @@ def _v4_ingredient_info(conn: sqlite3.Connection) -> None:
         conn.execute(stmt)
 
 
+def _v6_detected_language(conn: sqlite3.Connection) -> None:
+    # lang_processing.ipynb may have added the column already; it stored "lucien" for undetectable text
+    if "detected_language" not in columns(conn, "recipes"):
+        conn.execute("ALTER TABLE recipes ADD COLUMN detected_language TEXT")  # added by migration only; schema only, instant
+        # 'und' = undetermined, NULL = not done yet
+    else:
+        conn.execute("UPDATE recipes SET detected_language = 'und' WHERE detected_language = 'lucien'")
+
+
+def _v6_needs_backup(conn: sqlite3.Connection) -> bool:
+    return "detected_language" in columns(conn, "recipes")  # only then does it rewrite data
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -235,6 +248,8 @@ MIGRATIONS = [
     Migration(4, "ingredient_info (diet, food group, allergens per ingredient)", _v4_ingredient_info, backup=False),
     Migration(5, "drop the legacy notebook table `ingredients`", _v5_drop_legacy_ingredients,
               backup=lambda conn: has_table(conn, "ingredients")),
+    Migration(6, "recipes.detected_language (langdetect on the text)", _v6_detected_language,
+              backup=_v6_needs_backup),
 ]
 CURRENT = len(MIGRATIONS)
 assert [m.version for m in MIGRATIONS] == list(range(1, CURRENT + 1))

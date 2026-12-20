@@ -134,6 +134,28 @@ g = nx.read_graphml("data.nosync/ingredients.graphml")
 sorted(g["cilantro"].items(), key=lambda e: -e[1]["npmi"])[:5]   # what goes with cilantro
 ```
 
+## Research dataset (networkx + pandas)
+
+`dataset` writes the graph (pickled, only nodes and edges, no attributes) and pandas tables that use the same
+ingredient names, so they join on them: node metrics (degree, strength, pagerank, Louvain community) are in
+`ingredients.pkl`, edge weights in `edges.pkl`. Read only, ~80 s, ~580 MB.
+
+```bash
+uv run recipe-crawler dataset data.nosync/dataset    # --min-recipes / --min-weight / --exclude: graph only
+```
+
+- `ingredients.pkl` (index: name, all 62K): recipes, share, domains, top unit and median amount, aliases,
+  diet / food group / allergens (+ one bool per allergen), `share_<region>`, graph metrics (NaN off the graph).
+- `edges.pkl`: a, b, weight, pmi, npmi. `recipes.pkl` (index: id): metadata, diet, allergens, n_ingredients.
+- `recipe_ingredients.pkl`: one row per line (recipe_id, pos, name, amount, unit).
+
+```python
+import pickle, pandas as pd
+g = pickle.load(open("data.nosync/dataset/graph.pkl", "rb"))
+ing = pd.read_pickle("data.nosync/dataset/ingredients.pkl")
+ing.loc[list(g["cilantro"])].groupby("food_group", observed=True).size()   # cilantro's neighbors by group
+```
+
 ## Database safety
 
 `recipes.db` holds weeks of crawling and the Gemini answers paid for with quota. Set `[backup] dir` in

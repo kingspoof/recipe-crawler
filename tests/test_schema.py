@@ -128,7 +128,37 @@ def test_migration_5_drops_the_legacy_table_after_a_backup(tmp_path):
     con.close()
     calls = []
     db = DB(path, backup=lambda: calls.append(1))
-    assert calls == [1] and schema.version(db.conn) == 5 and not schema.has_table(db.conn, "ingredients")
+    assert calls == [1] and schema.version(db.conn) == schema.CURRENT and not schema.has_table(db.conn, "ingredients")
     assert db.conn.execute("SELECT COUNT(*) FROM urls").fetchone()[0] == 1
     db.close()
     schema.MIGRATIONS[4].apply(sqlite3.connect(path))  # idempotent: no table, no error
+
+
+def test_migration_6_adds_detected_language_without_a_backup(tmp_path):
+    path = tmp_path / "r.db"
+    con = sqlite3.connect(path, isolation_level=None)
+    for m in schema.MIGRATIONS[:5]:
+        m.apply(con)
+    con.execute("PRAGMA user_version = 5")
+    con.close()
+    calls = []
+    db = DB(path, backup=lambda: calls.append(1))
+    assert calls == [] and "detected_language" in schema.columns(db.conn, "recipes")
+    db.close()
+
+
+def test_migration_6_turns_the_notebooks_placeholder_into_und_after_a_backup(tmp_path):
+    path = tmp_path / "r.db"
+    con = sqlite3.connect(path, isolation_level=None)
+    for m in schema.MIGRATIONS[:5]:
+        m.apply(con)
+    con.execute("ALTER TABLE recipes ADD COLUMN detected_language TEXT")  # what lang_processing.ipynb did
+    con.execute("INSERT INTO recipes (url, domain, name, ingredients, instructions, crawled_at, detected_language) "
+                "VALUES ('u1', 'x', 'a', '[]', '[]', 0, 'lucien'), ('u2', 'x', 'b', '[]', '[]', 0, 'de')")
+    con.execute("PRAGMA user_version = 5")
+    con.close()
+    calls = []
+    db = DB(path, backup=lambda: calls.append(1))
+    assert calls == [1]
+    assert [r[0] for r in db.conn.execute("SELECT detected_language FROM recipes ORDER BY url")] == ["und", "de"]
+    db.close()
