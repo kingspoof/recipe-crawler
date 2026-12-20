@@ -120,7 +120,7 @@ class DB:
         # Every writing process holds a shared lock on recipes.db.lock; a migration needs it exclusively, so
         # it never changes the schema under a running `crawl` that still uses the old one.
         lock = Path(f"{path}.lock")
-        if schema.pending(self.conn):
+        if schema.needs_migration(self.conn):
             try:
                 self._lock_fd = lock_file(lock, exclusive=True)
             except Busy:

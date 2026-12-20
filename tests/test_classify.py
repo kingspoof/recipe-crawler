@@ -120,17 +120,3 @@ def test_graph_gets_attributes_and_diet_filter(db, cfg):
     assert g.nodes["salt"]["allergens"] == "" and g.nodes["bacon"]["food_group"] == "meat"
     g = graph.build_graph(db.conn, graph.GraphOptions(min_recipes=1, min_weight=1, diets=["vegan", "vegetarian"]))
     assert g.graph["recipes"] == 4 and "bacon" not in g and g.graph["diets"] == "vegan, vegetarian"
-
-
-def test_migration_4_adds_the_table(tmp_path):
-    path = tmp_path / "r.db"
-    con = sqlite3.connect(path, isolation_level=None)
-    for m in schema.MIGRATIONS[:3]:
-        m.apply(con)
-    con.execute("PRAGMA user_version = 3")
-    con.execute("INSERT INTO urls (url, domain) VALUES ('https://x/1', 'x')")
-    con.close()
-    calls = []
-    db = DB(path, backup=lambda: calls.append(1))
-    assert schema.version(db.conn) == schema.CURRENT and calls == [] and schema.has_table(db.conn, "ingredient_info")
-    db.close()

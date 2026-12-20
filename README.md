@@ -36,8 +36,8 @@ Stopping and restarting is safe: all state lives in SQLite.
 Every distinct ingredient line is turned into English name, amount and unit with Gemini, then mapped back to
 the recipes (`recipe_ingredients`: recipe_id = `recipes.id`, pos, line_id, name, amount, unit).
 This replaced the notebooks (`ingredient_processing.ipynb` and the others, removed; see the git history).
-Schema v5 dropped their table `ingredients`; their columns on `recipes` (`ingredients_processed`,
-`recipes_ingredients_processed`, `ingredients_clean`, `detected_language`) are kept but not used by the code.
+Their table `ingredients` is gone; their columns on `recipes` in an older `recipes.db` (`ingredients_processed`,
+`recipes_ingredients_processed`, `ingredients_clean`) are not used by the code, and a new database does not have them.
 
 ```bash
 uv run recipe-crawler lines            # collect new distinct lines into ingredient_lines (keeps done ones)
@@ -183,12 +183,17 @@ uv run recipe-crawler check           # quick_check of the newest backups; exit 
   `incomplete_discoveries`), so for `domains` use
   `INSERT INTO domains (domain, discovered_at, sitemaps_read, urls_found) SELECT domain, discovered_at,
   sitemaps_read, urls_found FROM b.domains;`
-- **Schema versions** live in `src/recipe_crawler/schema.py` (`PRAGMA user_version`). A migration runs on the
-  first write command after an update, takes a full backup first when it changes data, and refuses to run while
-  another `recipe-crawler` process uses the database. Read-only commands (`stats`, `export`,
-  `names --report` / `--dry-run`, `process --dry-run`) open the database read-only and never migrate. Code from this version on refuses a
-  database with a newer schema; older checkouts (before schema versioning) do not check, so don't run them
-  against a migrated database.
+- **Schema**: `src/recipe_crawler/schema.py` holds the whole layout as `SCHEMA` (`PRAGMA user_version` = 6, the
+  baseline); a new database gets it on first open, and the history before it is gone. A database below version 6
+  is refused: open it once with commit `44e76d8` first. Later changes are appended as migrations (see the
+  docstring in `schema.py`): they run on the first write command after an update, take a full backup first when
+  they change data, and refuse to run while another `recipe-crawler` process uses the database. Read-only
+  commands (`stats`, `export`, `names --report` / `--dry-run`, `process --dry-run`) open the database read-only
+  and never migrate. Code refuses a database with a newer schema.
+- **Final database for others**: `recipe-crawler finalize data.nosync/final.db` writes a new file with only
+  `recipes` (no `raw`), `recipe_ingredients`, `ingredient_lines` and `ingredient_info` (about a third of the
+  size); `recipes.db` stays the working database. `dataset OUT --db data.nosync/final.db` works on it. Delete
+  `final.db` after handing it over.
 - Only one `crawl`, `process`, `map`, `lines` or `backup` runs at a time per database.
 - **Don't**: `cp` the database while anything runs, delete `-wal` / `-shm` files while anything runs, `VACUUM`
   during a crawl, or `DROP COLUMN` (rewrites all 7 GB).
