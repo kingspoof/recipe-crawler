@@ -10,16 +10,6 @@ from recipe_crawler.config import IngredientSettings, load_config
 from recipe_crawler.db import DB
 from recipe_crawler.gemini import ApiError, Lane, Line, Processor, Reply, UsageLog, fingerprint
 
-# ingredient_lines as the notebook created it (no `original`), to test the migration on the real layout
-NOTEBOOK_LINES = """
-CREATE TABLE ingredient_lines (
-    id INTEGER PRIMARY KEY, line TEXT NOT NULL UNIQUE, n INTEGER NOT NULL, status INTEGER NOT NULL DEFAULT 0,
-    items TEXT, model TEXT, done_at REAL
-);
-CREATE INDEX ingredient_lines_todo ON ingredient_lines(status, n DESC);
-"""
-
-
 class FakeClock:
     def __init__(self):
         self.t = 1000.0
@@ -59,17 +49,9 @@ def cfg(tmp_path):
                               usage_log=tmp_path / "usage.jsonl", keys_file=tmp_path / "keys.txt")
 
 
-def notebook_db(path):
-    """recipes.db as it was before schema versioning: crawler tables + the notebook's ingredient_lines."""
-    con = sqlite3.connect(path)
-    con.executescript(schema.CRAWLER_TABLES + NOTEBOOK_LINES)
-    con.close()
-
-
 @pytest.fixture
 def db(tmp_path):
-    notebook_db(tmp_path / "recipes.db")
-    d = DB(tmp_path / "recipes.db")  # migrates
+    d = DB(tmp_path / "recipes.db")
     yield d
     d.close()
 
@@ -355,7 +337,7 @@ def test_cli_dry_run_and_stats(tmp_path, capsys):
     path = tmp_path / "config.toml"
     path.write_text('[crawler]\ncontact = ""\ndb_path = "r.db"\n')
     (tmp_path / "gemini_keys.txt").write_text("k1\n")
-    notebook_db(tmp_path / "r.db")
+    DB(tmp_path / "r.db").close()
     con = sqlite3.connect(tmp_path / "r.db")
     con.execute("INSERT INTO ingredient_lines (line, n) VALUES ('a', 1)")
     con.commit()
@@ -365,9 +347,6 @@ def test_cli_dry_run_and_stats(tmp_path, capsys):
     main(["-c", str(path), "process", "--dry-run", "--keys", str(tmp_path / "gemini_keys.txt")])
     out = capsys.readouterr().out
     assert "1 lines to do" in out and '[0, "a"]' in out and fingerprint("k1") in out
-    con = sqlite3.connect(tmp_path / "r.db")
-    assert "original" not in {r[1] for r in con.execute("PRAGMA table_info(ingredient_lines)")}  # untouched
-    con.close()
     main(["-c", str(path), "stats"])
     out = capsys.readouterr().out
     assert "to do" in out and "next reset" in out

@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from . import schema
+from . import langid, schema
 from .config import Site
 from .extract import Recipe
 
@@ -120,7 +120,7 @@ class DB:
         # Every writing process holds a shared lock on recipes.db.lock; a migration needs it exclusively, so
         # it never changes the schema under a running `crawl` that still uses the old one.
         lock = Path(f"{path}.lock")
-        if schema.pending(self.conn):
+        if schema.needs_migration(self.conn):
             try:
                 self._lock_fd = lock_file(lock, exclusive=True)
             except Busy:
@@ -215,14 +215,15 @@ class DB:
         # The page's own label is only used for multilingual sites configured with language = "".
         # Primary subtag only ("de-DE" -> "de"); the site's country is stored separately.
         lang = (site.language or r.language or "").replace("_", "-").split("-")[0].lower() or None
+        country, region = site.location(r.url)
         cur = self.conn.execute(
             """INSERT OR IGNORE INTO recipes(url, domain, site_country, site_region, language, name, description,
                ingredients, instructions, cuisine, category, keywords, prep_time_min, cook_time_min,
                total_time_min, recipe_yield, image, author, date_published, rating_value, rating_count,
-               nutrition, raw, crawled_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               nutrition, raw, crawled_at, detected_language)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
-                r.url, site.domain, site.country, site.region, lang, r.name, r.description,
+                r.url, site.domain, country, region, lang, r.name, r.description,
                 json.dumps(r.ingredients, ensure_ascii=False),
                 json.dumps(r.instructions, ensure_ascii=False),
                 json.dumps(r.cuisine, ensure_ascii=False),
@@ -233,6 +234,7 @@ class DB:
                 json.dumps(r.nutrition, ensure_ascii=False) if r.nutrition else None,
                 json.dumps(r.raw, ensure_ascii=False) if r.raw else None,
                 time.time(),
+                langid.detect_language(r.ingredients, r.instructions),
             ),
         )
         return cur.rowcount > 0

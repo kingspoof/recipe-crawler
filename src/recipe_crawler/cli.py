@@ -25,7 +25,7 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import backup, classify, gemini, graph, ingredients, scout
+from . import backup, classify, dataset, finalize, gemini, graph, ingredients, langid, scout
 from .config import Settings, Site, load_config
 from .crawler import Crawler
 from .db import DB, single_instance
@@ -260,6 +260,33 @@ def cmd_graph(settings: Settings, args: argparse.Namespace) -> None:
     print("\n".join(graph.summary(g)))
 
 
+def cmd_langs(settings: Settings, args: argparse.Namespace) -> None:
+    db = DB(settings.db_path, readonly=True) if args.report else open_db(settings)
+    try:
+        if not args.report:
+            langid.backfill(db.conn, args.limit)
+        print("\n".join(langid.summary(db.conn)))
+    finally:
+        db.close()
+
+
+def cmd_finalize(settings: Settings, args: argparse.Namespace) -> None:
+    DB(settings.db_path, readonly=True).close()  # refuses a missing DB
+    counts = finalize.build(settings.db_path, Path(args.output))
+    print(f"wrote {args.output}: " + ", ".join(f"{t} {n:,}" for t, n in counts.items()))
+
+
+def cmd_dataset(settings: Settings, args: argparse.Namespace) -> None:
+    opts = graph.GraphOptions(min_recipes=args.min_recipes, min_weight=args.min_weight, exclude=args.exclude or [])
+    db = DB(Path(args.db) if args.db else settings.db_path, readonly=True)
+    try:
+        data = dataset.build(db.conn, opts)
+    finally:
+        db.close()
+    dataset.write(data, args.output)
+    print("\n".join(dataset.summary(data)))
+
+
 def cmd_classify(settings: Settings, args: argparse.Namespace) -> None:
     if args.report or args.dry_run:  # read only: no migrations, no requests
         db = DB(settings.db_path, readonly=True)
@@ -404,6 +431,22 @@ def main(argv: list[str] | None = None) -> None:
                     help="only recipes with this diet, from `classify` (repeatable)")
     sp.add_argument("--exclude", action="append", help="leave out this ingredient, e.g. salt (repeatable)")
 
+    sp = sub.add_parser("langs", help="detect the language of recipes without detected_language (langdetect)")
+    sp.add_argument("--limit", type=int, help="stop after this many recipes")
+    sp.add_argument("--report", action="store_true", help="only show the numbers (read only)")
+
+    sp = sub.add_parser("dataset", help="graph + pandas tables (ingredients, edges, recipes) as pickles (read only)")
+    sp.add_argument("output", help="folder to write, e.g. data.nosync/dataset")
+    sp.add_argument("--db", help="read this database (e.g. the final one) instead of db_path from config.toml")
+    sp.add_argument("--min-recipes", type=int, default=graph.GraphOptions.min_recipes,
+                    help="graph: leave out ingredients used in fewer recipes (default %(default)s)")
+    sp.add_argument("--min-weight", type=int, default=graph.GraphOptions.min_weight,
+                    help="graph: no edge for pairs used together in fewer recipes (default %(default)s)")
+    sp.add_argument("--exclude", action="append", help="graph: leave out this ingredient, e.g. salt (repeatable)")
+
+    sp = sub.add_parser("finalize", help="write the final single database (only the tables the dataset needs)")
+    sp.add_argument("output", help="the new database file, e.g. data.nosync/final.db (must not exist)")
+
     sp = sub.add_parser("map", help="map processed lines back to recipe_ingredients (incremental)")
     sp.add_argument("--full", action="store_true", help="drop and rebuild recipe_ingredients")
 
@@ -471,6 +514,12 @@ def main(argv: list[str] | None = None) -> None:
             cmd_names(settings, args)
         elif args.cmd == "graph":
             cmd_graph(settings, args)
+        elif args.cmd == "langs":
+            cmd_langs(settings, args)
+        elif args.cmd == "finalize":
+            cmd_finalize(settings, args)
+        elif args.cmd == "dataset":
+            cmd_dataset(settings, args)
         elif args.cmd == "classify":
             cmd_classify(settings, args)
         elif args.cmd == "backup":

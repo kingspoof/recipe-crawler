@@ -191,7 +191,12 @@ GROUP BY ri.recipe_id
 
 def recipe_diets(conn: sqlite3.Connection) -> dict[int, str]:
     """recipe id -> diet, for every recipe with at least one mapped ingredient."""
-    return dict(conn.execute(RECIPE_DIET_SQL))
+    sql = RECIPE_DIET_SQL
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'recipe_ingredients_state'").fetchone():
+        # the final database has no state table: everything is mapped
+        sql = sql.replace("LEFT JOIN recipe_ingredients_state s ON s.recipe_id = ri.recipe_id",
+                          "LEFT JOIN (SELECT NULL AS recipe_id, 0 AS pending) s ON 0")
+    return dict(conn.execute(sql))
 
 
 def recipe_allergens(conn: sqlite3.Connection) -> dict[int, set[str]]:
